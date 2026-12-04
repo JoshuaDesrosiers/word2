@@ -8,3 +8,4 @@ service-account*.json
 firebase-debug.log
 firestore-debug.log
 .DS_Store
+docs/demo/wip/
