@@ -239,7 +239,7 @@ ${works.rows.length ? `<section><h2>Works</h2><ul>${works.rows.map((w) => `<li><
     const t = wrap(title, 26, 3), x = wrap(excerpt, 62, 3);
     const tl = t.map((l, i) => `<text x="80" y="${200 + i * 84}" font-size="72" fill="${pal[2]}">${esc(l)}</text>`).join('');
     const xl = x.map((l, i) => `<text x="80" y="${200 + t.length * 84 + 40 + i * 40}" font-size="28" fill="${pal[2]}" fill-opacity="0.75">${esc(l)}</text>`).join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="serif">
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="DejaVu Serif">
 <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${esc(pal[0])}"/><stop offset="1" stop-color="${esc(pal[1])}"/></linearGradient></defs>
 <rect width="1200" height="630" fill="url(#g)"/>${tl}${xl}
 <text x="80" y="570" font-size="30" fill="${pal[2]}">${esc(byline)}</text><text x="1120" y="570" font-size="34" text-anchor="end" fill="${pal[2]}">word²</text></svg>`;
@@ -260,7 +260,7 @@ ${works.rows.length ? `<section><h2>Works</h2><ul>${works.rows.map((w) => `<li><
     let png: Buffer;
     try {
       const { Resvg } = await import('@resvg/resvg-js');
-      png = Buffer.from(new Resvg(svg(title, byline, excerpt, pal), { font: { loadSystemFonts: true, defaultFontFamily: 'DejaVu Serif' } }).render().asPng());
+      png = Buffer.from(new Resvg(svg(title, byline, excerpt, pal), { font: { loadSystemFonts: true, fontFiles: ['/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf'], defaultFontFamily: 'DejaVu Serif', serifFamily: 'DejaVu Serif', sansSerifFamily: 'DejaVu Serif' } }).render().asPng());
     } catch (err) {
       req.log.error({ err }, 'card render failed');
       return reply.code(503).send({ error: 'unavailable', message: 'Cards are not available right now.' });
