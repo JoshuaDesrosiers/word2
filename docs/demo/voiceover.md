@@ -1,6 +1,6 @@
-# word² trailer: optional voiceover
+# word² trailer: voiceover
 
-The trailer (`word2-trailer.mp4`, 1:57, 1920x1080, 30 fps) is silent. All the text is on screen, so it works without sound. If you want narration, read this script over it. Times are from the start of the video. Each line is short enough to say calmly within its scene.
+The trailer (`word2-trailer.mp4`, 1:57, 1920x1080, 30 fps) is narrated with this script, voiced by Microsoft's neural text-to-speech (en-US-AndrewNeural) and mixed to -16 LUFS. Subtitles are in `word2-trailer.srt`. All the key text is also on screen, so it works muted. The spoken lines differ slightly from the table: word² is said "word squared", and kiro-cli "Kiro C-L-I". Times are from the start of the video. Each line is short enough to say calmly within its scene.
 
 | Time | On screen | Narration |
 |---|---|---|
