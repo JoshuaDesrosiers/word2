@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /devops
+Disallow: /v1/
+Disallow: /stripe/
+Disallow: /*?paid=
+
+Sitemap: https://word2-social.web.app/sitemap.xml

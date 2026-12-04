@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171717">
+<meta name="robots" content="noindex">
+<title>word² devops</title>
+<link rel="stylesheet" href="/shared.css">
+<style>
+  .tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:2px 0 14px}
+  .tabs button{padding:.4rem .95rem;border-radius:999px;color:var(--ink-2);white-space:nowrap;border:1px solid transparent}
+  .tabs button.on{background:var(--accent);color:#fff}
+  .tabs button:hover:not(.on){border-color:var(--rule-2)}
+  .mode{display:flex;gap:10px;flex-wrap:wrap}
+  .mode label{flex:1;min-width:180px;border:1px solid var(--rule-2);border-radius:14px;padding:12px 14px;cursor:pointer}
+  .mode label:has(input:checked){border-color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-ink)}
+  .mode input{margin-right:.4rem;accent-color:var(--accent)}
+  .mode b{color:var(--hi);font-weight:500}
+  .mode span{display:block;color:var(--muted);font-size:.88rem;font-style:italic;margin-top:.2rem}
+  .banner{border-radius:12px;padding:.6rem .9rem;margin-bottom:14px;display:flex;gap:.6rem;align-items:center}
+  .banner.on{background:color-mix(in srgb,var(--warn) 18%,transparent);border:1px solid color-mix(in srgb,var(--warn) 45%,transparent)}
+  .flag{display:flex;justify-content:space-between;align-items:center;padding:.6rem 0;border-bottom:1px solid var(--rule)}
+  .clickable{cursor:pointer}
+  .ad-prev{border:1px solid var(--rule-2);border-radius:12px;padding:12px;margin:.6rem 0}
+  .ad-prev video{width:100%;max-height:240px;border-radius:8px;background:#000}
+  .kv{display:grid;grid-template-columns:140px 1fr;gap:.3rem .8rem;font-size:.95rem}
+  .kv span:nth-child(odd){color:var(--muted)}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="wm" href="/">word<sup>2</sup></a><span class="sub">devops</span><span class="grow"></span>
+  <span id="who" class="hint"></span>
+  <button class="btn sm" id="signOut" hidden>Sign out</button>
+</header>
+<main class="panel"><div class="wrap" id="root"><p class="empty">Loading…</p></div></main>
+<div class="toast" id="toast"></div>
+
+<dialog id="dlg"><div class="dh"><h3 id="dlgT"></h3><button class="btn sm" data-x>Close</button></div><div class="db" id="dlgB"></div></dialog>
+
+<script>window.W2Ready = new Promise(r => window.__w2resolve = r);</script>
+<script type="module" src="/api.js"></script>
+<script type="module">
+const W2 = await window.W2Ready;
+const $ = s => document.querySelector(s);
+function h(tag, attrs = {}, ...kids){
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(3)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); };
+const fmt = n => n == null ? '—' : n >= 1e6 ? (n/1e6).toFixed(1) + 'm' : n >= 1000 ? (n/1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
+const money = c => c == null ? '—' : '$' + (c / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const when = t => t ? new Date(t).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : '—';
+const ago = t => { if (!t) return '—'; const m = (Date.now() - new Date(t)) / 6e4; return m < 1 ? 'now' : m < 60 ? Math.round(m) + 'm' : m < 1440 ? Math.round(m/60) + 'h' : Math.round(m/1440) + 'd'; };
+const err = e => toast(e?.message || 'That did not work.');
+const dlg = $('#dlg');
+dlg.querySelector('[data-x]').onclick = () => dlg.close();
+function modal(title, ...body){ $('#dlgT').textContent = title; $('#dlgB').replaceChildren(...body.flat()); if (!dlg.open) dlg.showModal(); }
+/** ask for a reason (required for every admin write) */
+function withReason(title, fn){
+  const ta = h('textarea', { placeholder:'Reason (kept in the audit log)', maxlength:'500' });
+  const go = h('button', { class:'btn acc', disabled:true }, 'Confirm');
+  ta.oninput = () => { go.disabled = ta.value.trim().length < 3; };
+  go.onclick = async () => { go.disabled = true; try { await fn(ta.value.trim()); dlg.close(); } catch (e) { err(e); go.disabled = false; } };
+  modal(title, h('span', { class:'lbl', style:'margin-top:0' }, 'Reason'), ta, h('div', { class:'actions' }, go));
+  setTimeout(() => ta.focus(), 30);
+}
+
+let me = null, tab = location.hash.slice(1) || 'overview';
+const TABS = [['overview','Overview'],['system','Maintenance & flags'],['users','Users'],['posts','Posts'],['reports','Reports'],['ads','Ad review'],['dailies','Dailies'],['audit','Audit log'],['payments','Payments']];
+const isAdmin = () => me?.role === 'admin';
+
+function gate(msg, withSignIn){
+  $('#root').replaceChildren(h('div', { class:'gate' }, h('h1', {}, 'Devops'), h('p', {}, msg),
+    withSignIn ? h('button', { class:'btn solid', onclick:() => W2.auth.signInGoogle().catch(err) }, 'Sign in with Google') : h('a', { href:'/' }, 'Back to word²')));
+}
+
+W2.auth.onChange(async u => {
+  $('#signOut').hidden = !u;
+  if (!u) { me = null; $('#who').textContent = ''; return gate('Sign in with a moderator or admin account.', true); }
+  try {
+    const s = await W2.post('/v1/me/session', {});
+    me = s.me;
+    $('#who').textContent = '@' + me.handle + ' · ' + me.role;
+    if (!['moderator', 'admin'].includes(me.role)) return gate('This account is not a moderator or admin.');
+    render();
+  } catch (e) { gate(e.message || 'Could not reach the API.'); }
+});
+$('#signOut').onclick = () => W2.auth.signOut();
+let liveStatus = null;
+W2.onStatus(s => { liveStatus = s; if (me && tab === 'overview') render(); });
+window.addEventListener('hashchange', () => { tab = location.hash.slice(1) || 'overview'; render(); });
+
+function shell(...content){
+  $('#root').replaceChildren(...[
+    h('div', { class:'tabs', role:'tablist' }, TABS.filter(([k]) => isAdmin() || !['payments'].includes(k)).map(([k, l]) =>
+      h('button', { class: k === tab ? 'on' : null, role:'tab', 'aria-selected':String(k === tab), onclick:() => { location.hash = k; } }, l))),
+    liveStatus && liveStatus.mode && liveStatus.mode !== 'off' ? h('div', { class:'banner on' }, '⚠', h('span', {}, 'Maintenance is ', h('b', {}, liveStatus.mode === 'full' ? 'on (site closed)' : 'read-only'), liveStatus.message ? ' · “' + liveStatus.message + '”' : '')) : null,
+    ...content].flat(3).filter(c => c != null && c !== false));
+}
+async function render(){
+  const views = { overview, system, users, posts, reports, ads, dailies, audit, payments };
+  shell(h('p', { class:'empty' }, 'Loading…'));
+  try { await (views[tab] || overview)(); } catch (e) { shell(h('p', { class:'empty' }, e.message || 'Could not load this view.')); }
+}
+
+/* ───── overview ───── */
+async function overview(){
+  const o = await W2.get('/v1/admin/overview');
+  const n = o.numbers || o;
+  const stat = (v, l) => h('div', { class:'card stat' }, h('b', {}, v), h('span', {}, l));
+  const days = o.daily || o.days || [];
+  const spark = (key, label) => { const vals = days.map(d => +d[key] || 0), mx = Math.max(1, ...vals);
+    return h('div', { class:'card' }, h('span', { class:'lbl', style:'margin-top:0' }, label + ' · 30 days'), h('div', { class:'spark' }, vals.map(v => h('i', { style:'height:' + Math.max(4, v / mx * 100) + '%', title:String(v) })))); };
+  const hl = o.health || { dbLatencyMs:o.dbLatencyMs, version:o.version, uptimeS:o.uptimeSec, errors1h:o.recentErrors };
+  shell(
+    h('h1', {}, 'Overview'),
+    h('div', { class:'grid g4' },
+      stat(fmt(n.users), 'users'), stat(fmt(n.dau ?? n.activeToday), 'active today'), stat(fmt(n.postsToday), 'posts today'), stat(fmt(n.likesToday), 'likes today'),
+      stat(money(n.revenueCents30d ?? n.revenue30dCents ?? n.revenueCents), 'revenue · 30 d'), stat(fmt(n.openReports), 'open reports'), stat(fmt(n.pendingAds), 'ads to review'), stat(fmt(n.activeGames), 'active games')),
+    h('h2', {}, 'Health'),
+    h('div', { class:'grid g4' },
+      stat((hl.dbLatencyMs ?? '—') + (hl.dbLatencyMs != null ? ' ms' : ''), 'db latency'), stat(hl.version || '—', 'version'),
+      stat(hl.uptimeS != null ? Math.round(hl.uptimeS / 60) + ' min' : '—', 'instance uptime'), stat(fmt(hl.errors1h ?? hl.recentErrors), 'errors · 1 h')),
+    days.length ? [h('h2', {}, 'Trends'), h('div', { class:'grid g2' }, spark('signups', 'Signups'), spark('posts', 'Posts'), spark('activeReaders', 'Active readers'), spark('revenueCents', 'Revenue'))] : null);
+}
+
+/* ───── maintenance & flags ───── */
+async function system(){
+  const seed = await W2.get('/v1/admin/seed').catch(() => null);
+  const flags = await W2.get('/v1/admin/flags');
+  const byKey = Array.isArray(flags.items) ? Object.fromEntries(flags.items.map(f => [f.key, f.value])) : flags;
+  const get = k => byKey[k]?.value ?? byKey[k] ?? {};
+  const m = get('maintenance'), f = get('features'), r = get('ranking');
+  const mode = m.mode || (m.on ? (m.readOnly ? 'read_only' : 'full') : 'off');
+  const radio = (v, t, d) => h('label', {}, h('input', { type:'radio', name:'mode', value:v, checked: mode === v || null }), h('b', {}, t), h('span', {}, d));
+  const msg = h('input', { type:'text', value:m.message || '', placeholder:'Message shown to everyone, e.g. “Back in 20 minutes”' });
+  const until = h('input', { type:'datetime-local', value: m.until ? new Date(new Date(m.until) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : '' });
+  const save = h('button', { class:'btn acc', disabled: !isAdmin() || null }, 'Apply');
+  save.onclick = () => withReason('Change maintenance', reason => W2.put('/v1/admin/flags/maintenance', {
+    value:{ mode: document.querySelector('[name=mode]:checked').value, on: document.querySelector('[name=mode]:checked').value !== 'off', readOnly: document.querySelector('[name=mode]:checked').value === 'read_only', message: msg.value.trim(), until: until.value ? new Date(until.value).toISOString() : null }, reason }).then(() => { toast('Maintenance updated'); render(); }));
+  const featRows = Object.entries(f).map(([k, v]) => { const c = h('input', { type:'checkbox', class:'switch', checked: v || null, disabled: !isAdmin() || null });
+    c.onchange = () => withReason((c.checked ? 'Turn on ' : 'Turn off ') + k, reason => W2.put('/v1/admin/flags/features', { value:{ ...f, [k]: c.checked }, reason }).then(() => { toast('Saved'); render(); }));
+    dlg.addEventListener('close', () => { c.checked = f[k]; }, { once:true });
+    return h('div', { class:'flag' }, h('span', {}, k), c); });
+  const knobInputs = Object.entries(r).map(([k, v]) => [k, h('input', { type:'number', step:'0.01', value:String(v), disabled: !isAdmin() || null })]);
+  const saveKnobs = h('button', { class:'btn', disabled: !isAdmin() || null, onclick:() => withReason('Change ranking knobs', reason => W2.put('/v1/admin/flags/ranking', { value:Object.fromEntries(knobInputs.map(([k, i]) => [k, +i.value])), reason }).then(() => { toast('Ranking updated'); render(); })) }, 'Save knobs');
+  shell(
+    h('h1', {}, 'Maintenance & flags'),
+    !isAdmin() ? h('p', { class:'hint' }, 'Only admins can change these.') : null,
+    h('h2', {}, 'Downtime'),
+    h('div', { class:'mode' },
+      radio('off', 'Off', 'Everything works normally.'),
+      radio('read_only', 'Read-only', 'People can read and browse. Posting, likes and games pause.'),
+      radio('full', 'Full maintenance', 'The app shows the message below. Only admins get through.')),
+    h('span', { class:'lbl' }, 'Message'), msg,
+    h('span', { class:'lbl' }, 'Turn off automatically at (optional)'), until,
+    h('div', { class:'actions' }, save),
+    h('h2', {}, 'Features'), h('div', { class:'card' }, featRows),
+    h('h2', {}, 'Ranking'), h('div', { class:'card' }, h('div', { class:'grid g4' }, knobInputs.map(([k, i]) => h('label', {}, h('span', { class:'lbl', style:'margin-top:0' }, k), i))), h('div', { class:'actions' }, saveKnobs)),
+    seed ? seedSection(seed) : null);
+}
+
+/* demo content generated for the prototype: dry run, then purge */
+function seedSection(n){
+  const total = n.users + n.posts + n.works + n.adCampaigns + n.dailies;
+  const daily = h('input', { type:'checkbox' });
+  const fmtChanges = ch => h('ul', {}, Object.entries(ch).map(([k, v]) => h('li', {}, k + ': ' + fmt(v))));
+  const dry = h('button', { class:'btn', disabled: !isAdmin() || !total || null, onclick:async () => {
+    dry.disabled = true;
+    try { const r = await W2.post('/v1/admin/seed/purge', { dryRun:true, includeDailies:daily.checked, reason:'dry run' });
+      modal('Dry run: nothing was deleted', h('p', { class:'hint', style:'margin-top:0' }, 'This is what a purge would change:'), fmtChanges(r.changes)); }
+    catch (e) { err(e); } finally { dry.disabled = false; }
+  } }, 'Dry run');
+  const purge = h('button', { class:'btn danger', disabled: !isAdmin() || !total || null, onclick:() => {
+    const ta = h('textarea', { placeholder:'Reason (kept in the audit log)', maxlength:'500' });
+    const typed = h('input', { type:'text', placeholder:'DELETE SEED', autocomplete:'off' });
+    const go = h('button', { class:'btn danger', disabled:true }, 'Delete demo content');
+    const check = () => { go.disabled = ta.value.trim().length < 3 || typed.value !== 'DELETE SEED'; };
+    ta.oninput = typed.oninput = check;
+    go.onclick = async () => {
+      go.disabled = true;
+      try { const r = await W2.post('/v1/admin/seed/purge', { dryRun:false, includeDailies:daily.checked, confirm:typed.value, reason:ta.value.trim() });
+        dlg.close(); toast('Demo content deleted'); render(); modal('Deleted', fmtChanges(r.changes)); }
+      catch (e) { err(e); check(); }
+    };
+    modal('Delete all demo content?',
+      h('p', { class:'hint', style:'margin-top:0' }, 'This permanently deletes ' + fmt(n.users) + ' demo writers, ' + fmt(n.posts) + ' pieces, ' + fmt(n.works) + ' works and ' + fmt(n.adCampaigns) + ' demo ads' + (daily.checked ? ', and ' + fmt(n.dailies) + ' demo dailies' : '') + '. Real pieces that continued a demo piece are kept and become standalone. This cannot be undone.'),
+      h('span', { class:'lbl' }, 'Reason'), ta, h('span', { class:'lbl' }, 'Type DELETE SEED to confirm'), typed, h('div', { class:'actions' }, go));
+  } }, 'Delete demo content…');
+  return [
+    h('h2', {}, 'Demo content'),
+    h('div', { class:'card' },
+      h('p', { class:'hint', style:'margin-top:0' }, total ? 'Generated for the prototype and marked as seed. Remove it before launch.' : 'No demo content left.'),
+      h('div', { class:'grid g4' },
+        [['writers', n.users], ['pieces', n.posts], ['works', n.works], ['ads', n.adCampaigns], ['dailies', n.dailies], ['real likes on demo', n.likesOnRealPosts], ['real pieces under demo', n.realStitchesOnSeed]]
+          .map(([l, v]) => h('div', { class:'stat' }, h('b', {}, fmt(v)), h('span', {}, l)))),
+      h('label', { style:'display:flex;gap:.5rem;align-items:center;margin-top:.8rem' }, daily, 'Also delete demo dailies (Today goes empty until you add new ones)'),
+      h('div', { class:'actions' }, dry, purge)),
+  ];
+}
+
+/* ───── users ───── */
+let uq = { q:'', status:'' };
+async function users(){
+  const q = new URLSearchParams(Object.entries(uq).filter(([, v]) => v)).toString();
+  const res = await W2.get('/v1/admin/users' + (q ? '?' + q : ''));
+  const items = res.items || res;
+  const search = h('input', { type:'search', placeholder:'Name, handle or email', value:uq.q });
+  search.onkeydown = e => { if (e.key === 'Enter') { uq.q = search.value.trim(); render(); } };
+  const st = h('select', {}, ['', 'active', 'restricted', 'suspended', 'banned'].map(s => h('option', { value:s, selected: s === uq.status || null }, s || 'any status')));
+  st.onchange = () => { uq.status = st.value; render(); };
+  shell(h('h1', {}, 'Users'),
+    h('div', { class:'row' }, h('div', { class:'grow' }, search), st, h('button', { class:'btn', onclick:() => { uq.q = search.value.trim(); render(); } }, 'Search')),
+    items.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Writer', 'Role', 'Status', 'Pieces', 'Joined'].map(t => h('th', {}, t)))),
+      h('tbody', {}, items.map(u => h('tr', { class:'clickable', onclick:() => userDetail(u.id) },
+        h('td', {}, h('b', {}, u.name), h('div', { class:'hint' }, '@' + u.handle + (u.private || u.isPrivate ? ' · 🔒' : '') + (u.isSeed ? ' · seed' : ''))),
+        h('td', {}, h('span', { class:'pill' + (u.role !== 'user' ? ' acc' : '') }, u.role)),
+        h('td', {}, h('span', { class:'pill ' + ({ active:'ok', restricted:'warn', suspended:'warn', banned:'bad' }[u.status] || '') }, u.status), u.statusUntil ? h('div', { class:'hint' }, 'until ' + when(u.statusUntil)) : null),
+        h('td', {}, fmt(u.posts ?? u.postCount)), h('td', {}, when(u.createdAt)))))) : h('p', { class:'empty' }, 'No users match.'));
+}
+const DUR = [['1 hour', 1], ['24 hours', 24], ['3 days', 72], ['7 days', 168], ['30 days', 720], ['Until lifted', 0]];
+async function userDetail(id){
+  const d = await W2.get('/v1/admin/users/' + id).catch(err); if (!d) return;
+  const u = d.user || d;
+  const kind = h('select', {}, ['post', 'like', 'follow', 'send', 'game', 'story', 'all'].map(k => h('option', { value:k }, k === 'all' ? 'everything' : k)));
+  const dur = h('select', {}, DUR.map(([l, v]) => h('option', { value:String(v) }, l)));
+  const restrictBtn = h('button', { class:'btn acc', onclick:() => withReason('Restrict @' + u.handle, reason => W2.post(`/v1/admin/users/${id}/restrict`, { kind:kind.value, hours: +dur.value || undefined, reason }).then(() => { toast('Restricted'); userDetail(id); })) }, 'Restrict');
+  const restr = (d.restrictions || []).filter(r => !r.liftedAt);
+  const statusRow = isAdmin() ? h('div', { class:'row' },
+    u.status !== 'active' ? h('button', { class:'btn', onclick:() => withReason('Reinstate @' + u.handle, reason => W2.post(`/v1/admin/users/${id}/status`, { status:'active', reason }).then(() => { toast('Reinstated'); userDetail(id); })) }, 'Reinstate') : null,
+    h('button', { class:'btn', onclick:() => { const until = prompt('Suspend for how many days?', '7'); if (!until) return; withReason('Suspend @' + u.handle, reason => W2.post(`/v1/admin/users/${id}/status`, { status:'suspended', until:new Date(Date.now() + +until * 864e5).toISOString(), reason }).then(() => { toast('Suspended'); userDetail(id); })); } }, 'Suspend…'),
+    h('button', { class:'btn bad', onclick:() => withReason('Ban @' + u.handle, reason => W2.post(`/v1/admin/users/${id}/status`, { status:'banned', reason }).then(() => { toast('Banned'); userDetail(id); })) }, 'Ban'),
+    h('select', { onchange:e => { const role = e.target.value; withReason('Make @' + u.handle + ' ' + role, reason => W2.post(`/v1/admin/users/${id}/role`, { role, reason }).then(() => { toast('Role changed'); userDetail(id); })); } },
+      ['user', 'moderator', 'admin'].map(r => h('option', { value:r, selected: r === u.role || null }, 'role: ' + r)))) : null;
+  modal(u.name,
+    h('div', { class:'kv' }, h('span', {}, 'Handle'), h('span', {}, h('a', { href:'/u/' + u.handle, target:'_blank' }, '@' + u.handle)),
+      h('span', {}, 'Status'), h('span', {}, u.status + (u.statusUntil ? ' until ' + when(u.statusUntil) : '')),
+      h('span', {}, 'Role'), h('span', {}, u.role), h('span', {}, 'Private'), h('span', {}, u.private || u.isPrivate ? 'yes' : 'no'),
+      h('span', {}, 'Patron'), h('span', {}, u.patron || (u.patronUntil && new Date(u.patronUntil) > new Date()) ? 'yes' : 'no'), h('span', {}, 'Joined'), h('span', {}, when(u.createdAt)),
+      h('span', {}, 'Followers'), h('span', {}, fmt(u.followers))),
+    h('span', { class:'lbl' }, 'Active restrictions'),
+    restr.length ? restr.map(r => h('div', { class:'row', style:'padding:.3rem 0' }, h('span', { class:'pill warn' }, r.kind), h('span', { class:'grow hint' }, (r.endsAt ? 'until ' + when(r.endsAt) : 'until lifted') + ' · ' + r.reason),
+      h('button', { class:'btn sm', onclick:() => withReason('Lift restriction', reason => W2.post(`/v1/admin/restrictions/${r.id}/lift`, { reason }).then(() => { toast('Lifted'); userDetail(id); })) }, 'Lift'))) : h('p', { class:'hint' }, 'None.'),
+    h('span', { class:'lbl' }, 'Restrict for a while'),
+    h('div', { class:'row' }, kind, dur, restrictBtn),
+    statusRow ? [h('span', { class:'lbl' }, 'Account'), statusRow] : null,
+    (d.recentPosts || d.posts || []).length ? [h('span', { class:'lbl' }, 'Recent pieces'), (d.recentPosts || d.posts).slice(0, 8).map(p => h('div', { style:'padding:.25rem 0' }, h('a', { href:'/p/' + p.slug, target:'_blank' }, p.title), ' ', h('span', { class:'pill' }, p.status || 'published')))] : null);
+}
+
+/* ───── posts ───── */
+let pq = { q:'', status:'' };
+async function posts(){
+  const q = new URLSearchParams(Object.entries(pq).filter(([, v]) => v)).toString();
+  const res = await W2.get('/v1/admin/posts' + (q ? '?' + q : ''));
+  const items = res.items || res;
+  const search = h('input', { type:'search', placeholder:'Title, slug or @handle', value:pq.q });
+  search.onkeydown = e => { if (e.key === 'Enter') { pq.q = search.value.trim(); render(); } };
+  const st = h('select', {}, ['', 'published', 'hidden', 'removed'].map(s => h('option', { value:s, selected: s === pq.status || null }, s || 'any status')));
+  st.onchange = () => { pq.status = st.value; render(); };
+  const setStatus = (p, status) => withReason(`${status === 'published' ? 'Restore' : status === 'hidden' ? 'Hide' : 'Remove'} “${p.title}”`, reason => W2.post(`/v1/admin/posts/${p.slug}/status`, { status, reason }).then(() => { toast('Done'); render(); }));
+  const boost = p => {
+    const w = h('input', { type:'number', min:'0.5', max:'5', step:'0.5', value:'1.5' }), hrs = h('select', {}, [[6,'6 hours'],[24,'1 day'],[72,'3 days'],[168,'7 days']].map(([v, l]) => h('option', { value:String(v), selected: v === 24 || null }, l)));
+    const ta = h('textarea', { placeholder:'Reason (audit log)' });
+    modal('Boost “' + p.title + '”', h('div', { class:'grid g2' }, h('label', {}, h('span', { class:'lbl', style:'margin-top:0' }, 'Weight (0.5–5)'), w), h('label', {}, h('span', { class:'lbl', style:'margin-top:0' }, 'For'), hrs)),
+      h('span', { class:'lbl' }, 'Reason'), ta,
+      h('div', { class:'actions' }, h('button', { class:'btn acc', onclick:async () => { if (ta.value.trim().length < 3) return toast('Add a reason'); try { await W2.post(`/v1/admin/posts/${p.slug}/boost`, { weight:+w.value, hours:+hrs.value, reason:ta.value.trim() }); dlg.close(); toast('Boosted'); render(); } catch (e) { err(e); } } }, 'Boost')));
+  };
+  shell(h('h1', {}, 'Posts'),
+    h('div', { class:'row' }, h('div', { class:'grow' }, search), st, h('button', { class:'btn', onclick:() => { pq.q = search.value.trim(); render(); } }, 'Search')),
+    items.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Piece', 'Status', '♥', 'Boost', ''].map(t => h('th', {}, t)))),
+      h('tbody', {}, items.map(p => h('tr', {},
+        h('td', {}, h('a', { href:'/p/' + p.slug, target:'_blank' }, h('b', {}, p.title)), h('div', { class:'hint' }, 'by @' + (p.author?.handle || p.authorHandle || '?') + ' · ' + ago(p.createdAt) + (p.daily ? ' · ☀ ' + p.daily.kind : '') + (p.parent ? ' · ✂ stitch' : ''))),
+        h('td', {}, h('span', { class:'pill ' + ({ published:'ok', hidden:'warn', removed:'bad' }[p.status || 'published']) }, p.status || 'published')),
+        h('td', {}, fmt(p.likes)),
+        h('td', {}, p.boosted || p.boost ? h('span', { class:'pill acc' }, '×' + (p.boost || '')) : '—'),
+        h('td', { style:'white-space:nowrap' },
+          (p.status || 'published') === 'published' ? [h('button', { class:'btn sm', onclick:() => setStatus(p, 'hidden') }, 'Hide'), ' ', h('button', { class:'btn sm bad', onclick:() => setStatus(p, 'removed') }, 'Remove')] : h('button', { class:'btn sm', onclick:() => setStatus(p, 'published') }, 'Restore'),
+          ' ', h('button', { class:'btn sm', onclick:() => boost(p) }, 'Boost')))))) : h('p', { class:'empty' }, 'No posts match.'));
+}
+
+/* ───── reports ───── */
+async function reports(){
+  const res = await W2.get('/v1/admin/reports?status=open');
+  const items = res.items || res;
+  const resolve = (r, status) => withReason(status === 'dismissed' ? 'Dismiss report' : 'Mark actioned', note => W2.post(`/v1/admin/reports/${r.id}/resolve`, { status, note }).then(() => { toast('Resolved'); render(); }));
+  shell(h('h1', {}, 'Reports'),
+    items.length ? items.map(r => h('div', { class:'card', style:'margin-bottom:10px' },
+      h('div', { class:'row' }, h('span', { class:'pill warn' }, r.targetType), h('span', { class:'grow hint' }, 'reported ' + ago(r.createdAt) + ' ago' + (r.reporter ? ' by @' + (r.reporter.handle || r.reporter) : '')),
+        r.post?.slug ? h('a', { href:'/p/' + r.post.slug, target:'_blank' }, 'Open') : r.user ? h('a', { href:'/u/' + r.user, target:'_blank' }, '@' + r.user) : null),
+      r.post?.title ? h('h3', { style:'margin-top:.4rem' }, r.post.title) : null,
+      r.post?.excerpt ? h('p', { class:'hint' }, r.post.excerpt) : null,
+      h('p', {}, r.reason),
+      h('div', { class:'actions' }, h('button', { class:'btn', onclick:() => resolve(r, 'dismissed') }, 'Dismiss'), h('button', { class:'btn acc', onclick:() => resolve(r, 'actioned') }, 'Actioned')))) : h('p', { class:'empty' }, 'Nothing reported. Quiet day.'));
+}
+
+/* ───── ad review ───── */
+async function ads(){
+  const res = await W2.get('/v1/admin/ads?status=pending_review');
+  const items = res.items || res;
+  const review = (a, approve) => withReason(approve ? 'Approve “' + a.title + '”' : 'Reject “' + a.title + '”', note => W2.post(`/v1/admin/ads/${a.id}/review`, { approve, note }).then(() => { toast(approve ? 'Approved' : 'Rejected'); render(); }));
+  shell(h('h1', {}, 'Ad review'), h('p', { class:'hint' }, 'Ads must be human-written, honest, and labelled. Approve only what you would be glad to read in the feed.'),
+    items.length ? items.map(a => h('div', { class:'card', style:'margin-bottom:12px' },
+      h('div', { class:'row' }, h('span', { class:'pill acc' }, a.kind), h('b', { class:'grow' }, a.advertiser?.name || a.sponsor || ''), h('span', { class:'hint' }, money(a.budgetCents) + ' budget')),
+      h('div', { class:'ad-prev' }, a.kind === 'video' && a.videoUrl ? h('video', { src:a.videoUrl, controls:true, muted:true, playsinline:true }) : null,
+        h('h3', { style:'margin-top:.5rem' }, a.title), h('p', {}, a.body), h('div', { class:'hint' }, (a.tags || []).map(t => '#' + t).join('  ')),
+        h('div', { style:'margin-top:.4rem' }, h('span', { class:'pill' }, a.cta + ' →'), ' ', h('a', { href:a.url, target:'_blank', rel:'noopener' }, a.url))),
+      h('div', { class:'actions' }, h('button', { class:'btn bad', onclick:() => review(a, false) }, 'Reject'), h('button', { class:'btn acc', onclick:() => review(a, true) }, 'Approve')))) : h('p', { class:'empty' }, 'No ads waiting for review.'));
+}
+
+/* ───── dailies ───── */
+async function dailies(){
+  const d = await W2.get('/v1/admin/dailies');
+  const bank = d.bank || [], sched = d.schedule || [];
+  const kinds = ['prompt', 'word', 'letter', 'number'];
+  const add = k => {
+    const v = h('input', { type:'text', placeholder: k === 'prompt' ? 'The prompt' : k === 'word' ? 'The word' : k === 'letter' ? 'One letter' : 'A word count, e.g. 77' });
+    const pos = h('input', { type:'text', placeholder:'part of speech' }), def = h('input', { type:'text', placeholder:'definition' });
+    modal('New daily ' + k, v, k === 'word' ? [h('span', { class:'lbl' }, 'Meaning'), h('div', { class:'grid g2' }, pos, def)] : null,
+      h('div', { class:'actions' }, h('button', { class:'btn acc', onclick:() => withReason('Add daily ' + k, reason => W2.put('/v1/admin/dailies', { bank:[{ kind:k, value:v.value.trim(), meta: k === 'word' ? { pos:pos.value.trim(), def:def.value.trim() } : {} }], reason }).then(() => { toast('Added'); render(); })) }, 'Add')));
+  };
+  shell(h('h1', {}, 'Dailies'), h('p', { class:'hint' }, 'Without a schedule, each day rotates through the active bank. Schedule a specific item for a day to override it.'),
+    h('div', { class:'grid g2' }, kinds.map(k => h('div', { class:'card' },
+      h('div', { class:'row' }, h('h3', { class:'grow' }, 'Daily ' + k), isAdmin() ? h('button', { class:'btn sm', onclick:() => add(k) }, '+ Add') : null),
+      bank.filter(b => b.kind === k).map(b => h('div', { style:'padding:.25rem 0;border-bottom:1px solid var(--rule)' }, b.value, b.meta?.def ? h('span', { class:'hint' }, ' · ' + b.meta.def) : null, b.active === false ? h('span', { class:'pill' }, 'off') : null))))),
+    sched.length ? [h('h2', {}, 'Scheduled'), h('table', {}, h('tbody', {}, sched.map(s => h('tr', {}, h('td', {}, s.day), h('td', {}, s.kind), h('td', {}, s.value)))))] : null);
+}
+
+/* ───── audit ───── */
+async function audit(){
+  const res = await W2.get('/v1/admin/audit');
+  const items = res.items || res;
+  shell(h('h1', {}, 'Audit log'),
+    items.length ? h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Who', 'Action', 'Target', 'Reason'].map(t => h('th', {}, t)))),
+      h('tbody', {}, items.map(a => h('tr', {}, h('td', { class:'hint' }, when(a.createdAt)), h('td', {}, a.actor?.handle ? '@' + a.actor.handle : '—'),
+        h('td', { class:'mono' }, a.action), h('td', { class:'mono' }, (a.targetType || '') + ' ' + (a.targetId || '')), h('td', {}, a.reason || ''))))) : h('p', { class:'empty' }, 'Nothing logged yet.'));
+}
+
+/* ───── payments ───── */
+async function payments(){
+  const res = await W2.get('/v1/admin/payments');
+  const items = res.items || res;
+  shell(h('h1', {}, 'Payments'),
+    items.length ? h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Kind', 'Amount', 'Status', 'User'].map(t => h('th', {}, t)))),
+      h('tbody', {}, items.map(p => h('tr', {}, h('td', { class:'hint' }, when(p.createdAt)), h('td', {}, p.kind), h('td', {}, money(p.amountCents)),
+        h('td', {}, h('span', { class:'pill ' + ({ succeeded:'ok', pending:'warn', failed:'bad', refunded:'bad' }[p.status] || '') }, p.status)), h('td', {}, (p.handle || p.user?.handle) ? '@' + (p.handle || p.user.handle) : '—'))))) : h('p', { class:'empty' }, 'No payments yet.'));
+}
+</script>
+</body>
+</html>

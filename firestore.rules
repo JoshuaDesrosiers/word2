@@ -1,0 +1,20 @@
+rules_version = '2';
+// Firestore holds only small realtime nudges written by the API (admin SDK bypasses these rules).
+// No piece text, game lines or personal data live here.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // maintenance banner + feature flags: anyone may read
+    match /system/status {
+      allow read: if true;
+      allow write: if false;
+    }
+    // unread counters per user: only that user
+    match /notify/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

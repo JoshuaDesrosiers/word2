@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171717">
+<title>Advertise on word²</title>
+<meta name="description" content="Reach readers on word² with human-written text or short video ads, targeted by what people read.">
+<link rel="stylesheet" href="/shared.css">
+<style>
+  .hero{padding:10px 0 6px}
+  .hero p{color:var(--ink-2);max-width:60ch;line-height:1.55}
+  .rules{border:1px dashed var(--rule-2);border-radius:14px;padding:.8rem 1rem;color:var(--ink-2);line-height:1.5;margin:.8rem 0 1.2rem}
+  .rules b{color:var(--hi);font-weight:500}
+  .camp{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-bottom:1px solid var(--rule)}
+  .camp .grow{flex:1;min-width:0}
+  .camp h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .preview{border:1px solid var(--rule-2);border-radius:16px;overflow:hidden;background:linear-gradient(160deg,#2a1622,#111 60%);padding:18px;min-height:220px;display:flex;flex-direction:column;justify-content:flex-end;position:relative}
+  .preview video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:grayscale(1) contrast(1.05);opacity:.75}
+  .preview .in{position:relative}
+  .preview .promo{font-variant:small-caps;letter-spacing:.14em;font-size:.78rem;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:.05rem .55rem;color:#fff}
+  .preview h3{font-size:1.7rem;margin:.6rem 0 .3rem}
+  .preview p{margin:0 0 .8rem;color:#ddd}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chips button{border:1px solid var(--rule-2);border-radius:999px;padding:.2rem .7rem;color:var(--ink-2)}
+  .chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media (max-width:760px){.two{grid-template-columns:1fr}}
+  .note{margin-top:.6rem}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="wm" href="/">word<sup>2</sup></a><span class="sub">advertise</span><span class="grow"></span>
+  <span id="who" class="hint"></span><button class="btn sm" id="signOut" hidden>Sign out</button>
+</header>
+<main class="panel"><div class="wrap" id="root"><p class="empty">Loading…</p></div></main>
+<div class="toast" id="toast"></div>
+
+<script>window.W2Ready = new Promise(r => window.__w2resolve = r);</script>
+<script type="module" src="/api.js"></script>
+<script type="module">
+const W2 = await window.W2Ready;
+const $ = s => document.querySelector(s);
+function put(...k){ $('#root').replaceChildren(...k.flat(3).filter(c => c != null && c !== false)); }
+function h(tag, attrs = {}, ...kids){
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(3)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2800); };
+const money = c => '$' + ((c || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt = n => n >= 1000 ? (n/1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n || 0);
+const err = e => toast(e?.message || 'That did not work.');
+const TAGS = ['fantasy','gothic','horror','fable','sci-fi','science','nature','history','philosophy','politics','religion','society','memoir','grief','family','love','craft','humor','food','travel','work','books','games','music','film','garden','events'];
+const STATUS = { draft:['Draft',''], pending_payment:['Awaiting payment','warn'], pending_review:['In review','warn'], approved:['Approved','ok'], rejected:['Rejected','bad'], active:['Running','ok'], paused:['Paused',''], exhausted:['Budget spent',''], ended:['Ended',''] };
+
+const unAdv = r => r && typeof r === "object" && "advertiser" in r ? r.advertiser : r;
+let me = null, adv = null, view = 'list', editing = null;
+$('#signOut').onclick = () => W2.auth.signOut();
+const params = new URLSearchParams(location.search);
+if (params.get('paid')) setTimeout(() => toast(['ok', 'ad'].includes(params.get('paid')) ? 'Payment received. Your ad is in review.' : 'Payment canceled. Your draft is saved.'), 400);
+
+W2.auth.onChange(async u => {
+  $('#signOut').hidden = !u;
+  if (!u) { me = null; $('#who').textContent = ''; return landing(); }
+  try { me = (await W2.post('/v1/me/session', {})).me; $('#who').textContent = '@' + me.handle; adv = unAdv(await W2.get('/v1/ads/me')); render(); }
+  catch (e) { put(h('p', { class:'empty' }, e.message || 'Could not reach word².')); }
+});
+
+function landing(){
+  put(
+    h('div', { class:'hero' }, h('h1', {}, 'Advertise on word²'),
+      h('p', {}, 'Your ad appears between pieces in the reading feed, labelled promoted, every five to eight pieces. Readers on Patron never see ads, so everyone who does is reading for free, slowly, with attention.'),
+      h('div', { class:'rules' }, h('b', {}, 'House rules. '), 'Copy is written by people, not generated. No tracking pixels, no retargeting. We target by the tags people read, nothing personal. Every ad is reviewed before it runs.'),
+      h('div', { class:'grid g4', style:'margin:1rem 0 1.4rem' },
+        h('div', { class:'card stat' }, h('b', {}, '$4'), h('span', {}, 'per 1,000 text views')),
+        h('div', { class:'card stat' }, h('b', {}, '$9'), h('span', {}, 'per 1,000 video views')),
+        h('div', { class:'card stat' }, h('b', {}, '$5'), h('span', {}, 'minimum budget')),
+        h('div', { class:'card stat' }, h('b', {}, '27'), h('span', {}, 'reading tags to target'))),
+      h('button', { class:'btn solid', onclick:() => W2.auth.signInGoogle().catch(err) }, 'Sign in to start')));
+}
+
+function render(){
+  if (!adv) return profileForm();
+  if (view === 'edit') return campaignForm(editing);
+  list();
+}
+
+function profileForm(){
+  const name = h('input', { type:'text', maxlength:'60', placeholder:'Business or project name', value: adv?.name || '' });
+  const site = h('input', { type:'url', pattern:'https://.*', placeholder:'https://…', value: adv?.website || '' });
+  const mail = h('input', { type:'email', placeholder:'Where we reach you about reviews', value: adv?.contactEmail || '' });
+  const go = h('button', { class:'btn acc' }, adv ? 'Save' : 'Create advertiser profile');
+  go.onclick = async () => { if (site.value.trim() && !/^https:\/\//.test(site.value.trim())) return toast('Website must start with https://'); try { adv = unAdv(await W2.put('/v1/ads/me', { name:name.value.trim(), website:site.value.trim() || null, contactEmail:mail.value.trim() || null })); toast('Saved'); render(); } catch (e) { err(e); } };
+  put(h('h1', {}, adv ? 'Advertiser profile' : 'Set up your advertiser profile'),
+    h('p', { class:'hint' }, 'Readers see this name on your ads.'),
+    h('span', { class:'lbl' }, 'Name'), name, h('span', { class:'lbl' }, 'Website'), site, h('span', { class:'lbl' }, 'Contact email'), mail,
+    h('div', { class:'actions' }, adv ? h('button', { class:'btn', onclick:() => { view = 'list'; list(); } }, 'Cancel') : null, go));
+}
+
+async function list(){
+  put(h('p', { class:'empty' }, 'Loading…'));
+  const res = await W2.get('/v1/ads/campaigns').catch(e => { err(e); return { items:[] }; });
+  const items = res.items || res;
+  put(
+    h('div', { class:'row' }, h('h1', { class:'grow' }, adv.name), h('button', { class:'btn sm', onclick:profileForm }, 'Profile'), h('button', { class:'btn acc', onclick:() => { editing = null; view = 'edit'; render(); } }, '+ New campaign')),
+    items.length ? items.map(c => { const [label, cls] = STATUS[c.status] || [c.status, ''];
+      const spentPct = c.budgetCents ? Math.min(100, (c.spentCents || 0) / c.budgetCents * 100) : 0;
+      return h('div', { class:'camp' },
+        h('div', { class:'grow' }, h('div', { class:'row' }, h('span', { class:'pill ' + cls }, label), h('span', { class:'pill' }, c.kind)),
+          h('h3', { style:'margin-top:.4rem' }, c.title),
+          h('div', { class:'hint' }, fmt(c.impressions) + ' views · ' + fmt(c.clicks) + ' clicks · ' + (c.impressions ? (c.clicks / c.impressions * 100).toFixed(2) : '0.00') + '% · ' + money(c.spentCents) + ' of ' + money(c.budgetCents)),
+          h('div', { class:'bar', style:'margin-top:.4rem;max-width:320px' }, h('i', { style:'width:' + spentPct + '%' })),
+          c.reviewNote && c.status === 'rejected' ? h('p', { class:'hint note' }, 'Reviewer: ' + c.reviewNote) : null),
+        h('div', { class:'row' },
+          ['draft', 'rejected'].includes(c.status) ? h('button', { class:'btn sm', onclick:() => { editing = c; view = 'edit'; render(); } }, 'Edit') : null,
+          ['draft', 'rejected', 'pending_payment'].includes(c.status) ? h('button', { class:'btn sm acc', onclick:() => pay(c) }, 'Pay & submit') : null,
+          c.status === 'active' ? h('button', { class:'btn sm', onclick:() => W2.post(`/v1/ads/campaigns/${c.id}/pause`).then(list).catch(err) }, 'Pause') : null,
+          c.status === 'paused' ? h('button', { class:'btn sm', onclick:() => W2.post(`/v1/ads/campaigns/${c.id}/resume`).then(list).catch(err) }, 'Resume') : null));
+    }) : h('p', { class:'empty' }, 'No campaigns yet. Start one, it takes a couple of minutes.'));
+}
+
+async function pay(c){
+  try { const r = await W2.post(`/v1/ads/campaigns/${c.id}/checkout`, {}); location.href = r.url; }
+  catch (e) { if (e.code === 'payments_unconfigured') toast('Payments are not switched on yet. Your draft is saved.'); else err(e); }
+}
+
+function campaignForm(c){
+  const d = c || { kind:'text', title:'', body:'', cta:'Learn more', url:'https://', tags:[], budgetCents:2000 };
+  let kind = d.kind, tags = new Set(d.tags || []), videoUrl = d.videoUrl || null;
+  const title = h('input', { type:'text', maxlength:'80', value:d.title, placeholder:'Headline' });
+  const body = h('textarea', { maxlength:'600', placeholder:'A few lines, in your own words.' }); body.value = d.body || '';
+  const cta = h('input', { type:'text', maxlength:'30', value:d.cta });
+  const url = h('input', { type:'url', value:d.url });
+  const budget = h('input', { type:'number', min:'5', max:'5000', step:'1', value:String((d.budgetCents || 2000) / 100) });
+  const file = h('input', { type:'file', accept:'video/mp4,video/webm', style:'display:none' });
+  const fileBtn = h('button', { class:'btn sm' }, videoUrl ? 'Replace video' : 'Upload video (mp4, ≤ 40 MB)');
+  fileBtn.onclick = () => file.click();
+  file.onchange = async () => { const f = file.files[0]; if (!f) return; if (f.size > 40e6) return toast('Videos up to 40 MB'); fileBtn.disabled = true; fileBtn.textContent = 'Uploading…';
+    try { videoUrl = await W2.upload('ad', f, f.type.includes('webm') ? 'webm' : 'mp4'); toast('Video uploaded'); } catch (e) { err(e); } fileBtn.disabled = false; fileBtn.textContent = videoUrl ? 'Replace video' : 'Upload video'; draw(); };
+  const kindSeg = h('div', { class:'seg' });
+  const chips = h('div', { class:'chips' });
+  const prev = h('div', {});
+  const est = h('p', { class:'hint' });
+  function draw(){
+    kindSeg.replaceChildren(...['text', 'video'].map(k => h('button', { class: k === kind ? 'on' : null, onclick:() => { kind = k; draw(); } }, k === 'text' ? 'Text' : 'Video')));
+    chips.replaceChildren(...TAGS.map(t => h('button', { class: tags.has(t) ? 'on' : null, onclick:() => { tags.has(t) ? tags.delete(t) : tags.size < 6 && tags.add(t); draw(); } }, '#' + t)));
+    fileBtn.parentElement && (fileBtn.parentElement.hidden = kind !== 'video');
+    prev.replaceChildren(h('div', { class:'preview' }, kind === 'video' && videoUrl ? h('video', { src:videoUrl, muted:true, autoplay:true, loop:true, playsinline:true }) : null,
+      h('div', { class:'in' }, h('span', { class:'promo' }, 'promoted'), h('h3', {}, title.value || 'Your headline'), h('p', {}, body.value || 'A few lines about what you offer.'),
+        h('span', { class:'btn solid sm' }, (cta.value || 'Learn more') + ' →'))), h('p', { class:'hint', style:'margin-top:.5rem' }, 'from ' + adv.name + (tags.size ? ' · ' + [...tags].map(t => '#' + t).join(' ') : '')));
+    const cpm = kind === 'video' ? 9 : 4;
+    est.textContent = 'About ' + Math.floor((+budget.value || 0) / cpm * 1000).toLocaleString() + ' views at $' + cpm + ' per 1,000.';
+  }
+  [title, body, cta, budget].forEach(i => i.addEventListener('input', draw));
+  const save = h('button', { class:'btn' }, 'Save draft'), submit = h('button', { class:'btn acc' }, 'Save & pay');
+  const payload = () => ({ kind, title:title.value.trim(), body:body.value.trim(), cta:cta.value.trim(), url:url.value.trim(), videoUrl: kind === 'video' ? videoUrl : null, tags:[...tags], budgetCents: Math.round(+budget.value * 100) });
+  const persist = async () => c ? W2.patch('/v1/ads/campaigns/' + c.id, payload()) : W2.post('/v1/ads/campaigns', payload());
+  save.onclick = async () => { try { c = await persist(); toast('Draft saved'); view = 'list'; list(); } catch (e) { err(e); } };
+  submit.onclick = async () => { if (kind === 'video' && !videoUrl) return toast('Upload the video first'); try { c = await persist(); await pay(c); } catch (e) { err(e); } };
+  put(h('div', { class:'row' }, h('h1', { class:'grow' }, c ? 'Edit campaign' : 'New campaign'), h('button', { class:'btn sm', onclick:() => { view = 'list'; list(); } }, 'Back')),
+    h('div', { class:'two' },
+      h('div', {}, h('span', { class:'lbl', style:'margin-top:0' }, 'Format'), kindSeg,
+        h('div', { style:'margin-top:.6rem' }, fileBtn, file),
+        h('span', { class:'lbl' }, 'Headline'), title, h('span', { class:'lbl' }, 'Copy'), body,
+        h('div', { class:'grid g2' }, h('label', {}, h('span', { class:'lbl' }, 'Button'), cta), h('label', {}, h('span', { class:'lbl' }, 'Link (https)'), url)),
+        h('span', { class:'lbl' }, 'Show to readers of (up to 6)'), chips,
+        h('span', { class:'lbl' }, 'Budget (USD)'), budget, est,
+        h('div', { class:'actions' }, save, submit)),
+      h('div', {}, h('span', { class:'lbl', style:'margin-top:0' }, 'Preview'), prev,
+        h('div', { class:'rules' }, 'Reviewed within a day. We reject ads that are misleading, generated, or about weapons, gambling, crypto, or politics.'))));
+  draw();
+}
+</script>
+</body>
+</html>

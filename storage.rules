@@ -1,0 +1,23 @@
+rules_version = '2';
+// Uploads: avatars and illustrations under users/{uid}/, ad creatives under ads/{uid}/.
+// Public read (they are shown on public pages); writes only by the owner, typed and size-capped.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /users/{uid}/{kind}/{file} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == uid
+        && kind in ['avatars', 'plates']
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif)');
+    }
+    match /ads/{uid}/{file} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == uid
+        && request.resource.size < 40 * 1024 * 1024
+        && (request.resource.contentType.matches('video/(mp4|webm)') || request.resource.contentType.matches('image/(png|jpeg|webp)'));
+    }
+    match /{all=**} {
+      allow read, write: if false;
+    }
+  }
+}
